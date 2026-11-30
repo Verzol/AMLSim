@@ -7,6 +7,8 @@ Every `random.sample(self.bank_to_accts[...], k)` in add_aml_typology() was repl
 `self._sample_active_members(self.bank_to_accts[...], k)`; see _sample_active_members() and
 _has_reliable_normal_activity().
 
+Modified by EarlyMule-TG (2026-11-30): harder data (thesis data spec section 12): optional per-member margin range
+and a legitimate pass_through typology (never SAR) that repeats with the same accounts every few days.
 Modified by EarlyMule-TG (2026-11-03): four layered mule typologies (mule_fan_in_out,
 mule_relay_chain, mule_collect_exit, mule_collect_disperse) simulated by LayeredMuleTypology.java.
 alertPatterns.csv may carry min_dwell / max_dwell; alert_members.csv gains layer, minDwell, maxDwell.
@@ -53,7 +55,11 @@ LAYER_SIZES = {
     # M4: collector splits to k relays, each relay pays one exit
     "mule_collect_disperse": lambda n: [n - 1 - 2 * max(2, (n - 1) // 3), 1,
                                         max(2, (n - 1) // 3), max(2, (n - 1) // 3)],
+    # Legitimate pass-through (harder data, never SAR): senders -> 1 account -> 1-3 receivers
+    "pass_through": lambda n: [n - 1 - min(3, max(1, (n - 1) // 3)), 1, min(3, max(1, (n - 1) // 3))],
 }
+# EarlyMule-TG: typologies whose members are not laundering; written with is_sar false and repeated in time
+LEGIT_TYPOLOGIES = {"pass_through"}
 
 
 # Utility functions parsing values
@@ -882,6 +888,8 @@ class TransactionGenerator:
         idx_sar = None
         idx_min_dwell = None  # EarlyMule-TG: optional dwell range of layered mule typologies
         idx_max_dwell = None
+        idx_min_margin = idx_max_margin = None  # EarlyMule-TG: optional per-member margin range
+        idx_min_gap = idx_max_gap = None  # EarlyMule-TG: days between repeats of a legitimate typology
 
         with open(alert_file, "r") as rf:
             reader = csv.reader(rf)
@@ -914,6 +922,14 @@ class TransactionGenerator:
                     idx_min_dwell = i
                 elif k == "max_dwell":  # EarlyMule-TG: max days a mule holds money before forwarding
                     idx_max_dwell = i
+                elif k == "min_margin":  # EarlyMule-TG: lowest share an intermediary keeps
+                    idx_min_margin = i
+                elif k == "max_margin":  # EarlyMule-TG: highest share an intermediary keeps
+                    idx_max_margin = i
+                elif k == "min_gap":  # EarlyMule-TG: fewest days between repeats
+                    idx_min_gap = i
+                elif k == "max_gap":  # EarlyMule-TG: most days between repeats
+                    idx_max_gap = i
                 else:
                     logger.warning("Unknown column name in %s: %s" % (alert_file, k))
 
@@ -937,6 +953,12 @@ class TransactionGenerator:
                 min_dwell = parse_int(row[idx_min_dwell]) if idx_min_dwell is not None else 0
                 max_dwell = parse_int(row[idx_max_dwell]) if idx_max_dwell is not None else 0
                 min_dwell, max_dwell = min_dwell or 0, max_dwell or 0
+                # EarlyMule-TG: empty margin or gap cells keep the original behaviour (global margin, no repeat)
+                cell = lambda idx: row[idx] if idx is not None and idx < len(row) else ""  # noqa: E731
+                margin_range = ((parse_float(cell(idx_min_margin)), parse_float(cell(idx_max_margin)))
+                                if cell(idx_min_margin) != "" else None)
+                repeat_gap = ((parse_int(cell(idx_min_gap)), parse_int(cell(idx_max_gap)))
+                              if cell(idx_min_gap) != "" else None)
 
                 if typology_name not in self.alert_types:
                     logger.warning("Pattern type name (%s) must be one of %s"
@@ -947,13 +969,14 @@ class TransactionGenerator:
                     num_accts = random.randrange(min_accts, max_accts + 1)
                     period = random.randrange(min_period, max_period + 1)
                     self.add_aml_typology(is_sar, typology_name, num_accts, min_amount, max_amount, period, bank_id, schedule,
-                                          min_dwell, max_dwell)  # EarlyMule-TG: dwell range
+                                          min_dwell, max_dwell,  # EarlyMule-TG: dwell range
+                                          margin_range, repeat_gap)  # EarlyMule-TG: harder data
                     count += 1
                     if count % 1000 == 0:
                         logger.info("Created %d alerts" % count)
 
     def add_aml_typology(self, is_sar, typology_name, num_accounts, min_amount, max_amount, period, bank_id="", schedule=1,
-                         min_dwell=0, max_dwell=0):
+                         min_dwell=0, max_dwell=0, margin_range=None, repeat_gap=None):
         """Add an AML typology transaction set
         :param is_sar: Whether the alerted transaction set is SAR (True) or false-alert (False)
         :param typology_name: Name of pattern type
@@ -1307,16 +1330,41 @@ class TransactionGenerator:
             sub_g.graph["layers"] = {n: i for i, accts in enumerate(layers) for n in accts}
             main_acct = layers[1][0]  # First mule; the Java model runs from the main account
 
-            # 3. Planned edges, same rule as LayeredMuleTypology.java: all-to-all next to a
-            #    single-account layer, otherwise one-to-one by position
-            for orig_layer, bene_layer in zip(layers, layers[1:]):
-                if len(orig_layer) == 1 or len(bene_layer) == 1:
-                    pairs = itertools.product(orig_layer, bene_layer)
-                else:
-                    pairs = zip(orig_layer, bene_layer)
-                for orig, bene in pairs:
-                    amount = RandomAmount(min_amount, max_amount).getAmount()
-                    add_edge(orig, bene, amount, random.randrange(start_date, end_date + 1))
+            def plan_episode():
+                """EarlyMule-TG: edges of one episode in sub_g's window, and per-intermediary margins if given."""
+                # 3. Planned edges, same rule as LayeredMuleTypology.java: all-to-all next to a
+                #    single-account layer, otherwise one-to-one by position
+                for orig_layer, bene_layer in zip(layers, layers[1:]):
+                    if len(orig_layer) == 1 or len(bene_layer) == 1:
+                        pairs = itertools.product(orig_layer, bene_layer)
+                    else:
+                        pairs = zip(orig_layer, bene_layer)
+                    for orig, bene in pairs:
+                        amount = RandomAmount(min_amount, max_amount).getAmount()
+                        add_edge(orig, bene, amount, random.randrange(sub_g.graph["start"], sub_g.graph["end"] + 1))
+                # 4. Share each intermediary keeps; the Java model falls back to the global margin without it
+                if margin_range is not None:
+                    sub_g.graph["margins"] = {n: random.uniform(*margin_range) for accts in layers[1:-1] for n in accts}
+
+            plan_episode()
+
+            # 5. Legitimate typologies: never SAR, and the same accounts repeat the episode every
+            #    repeat_gap days until the simulation ends; each episode is its own alert id
+            if typology_name in LEGIT_TYPOLOGIES:
+                window = end_date - start_date + 1
+                while True:
+                    for n in sub_g.nodes():
+                        self.g.node[n][IS_SAR_KEY] = False
+                    sub_g.graph[MAIN_ACCT_KEY], sub_g.graph[IS_SAR_KEY] = main_acct, False
+                    self.alert_groups[self.alert_id] = sub_g
+                    self.alert_id += 1
+                    nxt = sub_g.graph["end"] + 1 + (random.randint(*repeat_gap) if repeat_gap else self.total_steps)
+                    if nxt + window > self.total_steps:
+                        return
+                    sub_g = nx.DiGraph(**dict(sub_g.graph, start=nxt, end=nxt + window - 1))
+                    for n in sub_g.graph["layers"]:
+                        sub_g.add_node(n, self.g.node[n])
+                    plan_episode()
 
         # TODO: Please add user-defined typology implementations here
 
@@ -1379,7 +1427,8 @@ class TransactionGenerator:
             writer = csv.writer(wf)
             base_attrs = ["alertID", "reason", "accountID", "isMain", "isSAR", "modelID",
                           "minAmount", "maxAmount", "startStep", "endStep", "scheduleID", "bankID",
-                          "layer", "minDwell", "maxDwell"]  # EarlyMule-TG: read by LayeredMuleTypology
+                          "layer", "minDwell", "maxDwell",  # EarlyMule-TG: read by LayeredMuleTypology
+                          "margin"]  # EarlyMule-TG: share the member keeps; empty = global margin_ratio
             writer.writerow(base_attrs + self.attr_names)
             for gid, sub_g in self.alert_groups.items():
                 main_id = sub_g.graph[MAIN_ACCT_KEY]
@@ -1400,7 +1449,8 @@ class TransactionGenerator:
                               min_step, max_step, schedule_id, bank_id,
                               # EarlyMule-TG: layer is -1 and dwell 0 for the original typologies
                               sub_g.graph.get("layers", {}).get(n, -1),
-                              sub_g.graph.get("min_dwell", 0), sub_g.graph.get("max_dwell", 0)]
+                              sub_g.graph.get("min_dwell", 0), sub_g.graph.get("max_dwell", 0),
+                              sub_g.graph.get("margins", {}).get(n, "")]
                     prop = self.g.node[n]
                     for attr_name in self.attr_names:
                         values.append(prop[attr_name])

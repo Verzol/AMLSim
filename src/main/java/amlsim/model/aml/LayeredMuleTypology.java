@@ -1,5 +1,6 @@
 // Added by EarlyMule-TG (2026-11-03): layered mule typology used for the mule patterns M1-M4.
 // See EARLYMULE-TG.md, section 4.
+// Modified by EarlyMule-TG (2026-11-30): optional per-member margin (harder data, EARLYMULE-TG.md section 7).
 package amlsim.model.aml;
 
 import amlsim.AMLSim;
@@ -31,6 +32,8 @@ public class LayeredMuleTypology extends AMLTypology {
     private final Map<Account, List<Edge>> inEdges = new HashMap<>();
     private final Map<Account, List<Edge>> outEdges = new HashMap<>();
     private final Map<Account, Double> received = new HashMap<>();
+    // EarlyMule-TG: share each intermediary keeps; members without one use the global margin_ratio
+    private final Map<Account, Double> memberMargin = new HashMap<>();
     private int minDwell = 0;
     private int maxDwell = 0;
     private long sourceEnd;  // Last step for source transfers
@@ -49,6 +52,14 @@ public class LayeredMuleTypology extends AMLTypology {
     }
 
     /** Days a mule holds money before forwarding, drawn per outgoing transfer from [min, max]. */
+    /** EarlyMule-TG: share of its illicit inflow this member keeps instead of the global margin_ratio. */
+    public void setMemberMargin(Account acct, double margin) {
+        if (margin < 0 || margin >= 1) {
+            throw new IllegalArgumentException("Invalid margin: " + margin);
+        }
+        memberMargin.put(acct, margin);
+    }
+
     public void setDwell(int min, int max) {
         if (min < 0 || max < min) {
             throw new IllegalArgumentException("Invalid dwell range: " + min + "-" + max);
@@ -156,7 +167,7 @@ public class LayeredMuleTypology extends AMLTypology {
     private void scheduleForward(Account mule, long readyStep) {
         // Forward only the illicit amount received (minus margin), split with random weights
         List<Edge> outs = outEdges.get(mule);
-        double available = received.getOrDefault(mule, 0.0) * (1 - marginRatio);
+        double available = received.getOrDefault(mule, 0.0) * (1 - memberMargin.getOrDefault(mule, marginRatio));
         double[] w = new double[outs.size()];
         double total = 0;
         for (int i = 0; i < w.length; i++) {

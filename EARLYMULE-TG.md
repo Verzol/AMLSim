@@ -17,6 +17,7 @@ This fork of [IBM/AMLSim](https://github.com/IBM/AMLSim) generates the synthetic
 | 4 | No typology where a hub both receives and forwards; fan-in/fan-out hubs are one-sided | New `LayeredMuleTypology.java` and four generator typologies (M1–M4) | 0 two-sided hubs outside cycles | 163 of 163 planned mules two-sided, 0 out of order (10K smoke run, with #5) |
 | 5 | Accounts that send on several normal models run out of money mid-simulation and cannot take part in an alert | Optional initial-balance boost in the generator | 62–99% of accounts main of 2+ models drained | 0% |
 | 6 | Normal accounts pay only fixed partners, so meeting a new partner reveals a mule | Optional redirect of a share of normal transfers to a random account (harder data) | 15.3% of regular account-days meet a new partner within 7 days | 39.8% at share 0.2, 79.1% at 0.7; same transfers as before at 0 |
+| 7 | Mules forward exactly 90%, illicit amounts are small, and only mules pass money on within days | Optional per-member margin range and a legitimate `pass_through` typology (never SAR), repeated every few days (harder data) | forwarded share 0.90 for every mule; illicit median 148 against 551 normal | forwarded 0.63–0.93 (5th–95th percentile) at margin 5–40%; illicit median 485; 150 pass-through accounts forward 0.71–0.94 within 0–2 days |
 
 Numbers come from the 10K configuration (12,043 accounts, 100 alerts), original vs. patched, same random seed.
 
@@ -118,6 +119,17 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 **Rejected first version.** One extra model per account that sends to a random account at a weekly rate. Dormant accounts then became active too: the 10K run grew from 0.24 to 2.1 million transfers at 1.5 a week, and nearly every account would join the regular population.
 
 **Check (10K run, 2026-11-30).** Share of regular account-days with a new partner in the previous 7 days: 15.3% without the change, 39.8% at share 0.2, 50.1% at 0.3, 79.1% at 0.7, with the number of transfers unchanged (241,900 to 242,118). With the block absent, `transactions.csv` is identical to the earlier 10K run.
+
+## 7. Variable forwarding and legitimate pass-through (harder data)
+
+**Problem.** Every layered mule keeps the global `margin_ratio` (10%), so it forwards exactly 90% of what it received, and source transfers of 100–200 are smaller than normal ones. No normal account receives from several partners and passes most of it on within days, so that behaviour alone marks a mule (EarlyMule-TG `docs/data_spec.md` section 12, changes 2, 3a and 3b).
+
+**Change.**
+- `alertPatterns.csv` takes four optional columns: `min_margin`, `max_margin` (share an intermediary keeps, drawn per member by the generator) and `min_gap`, `max_gap` (days between repeats). Empty cells keep the original behaviour.
+- The generator writes the drawn share in a new `margin` column of `alert_members.csv`; `AMLSim.loadAlertMemberFile` passes it to `LayeredMuleTypology.setMemberMargin`, and members without one use the global margin.
+- New generator typology `pass_through` (Java model of the layered typologies): 3–8 senders pay one account, which forwards to 1–3 receivers. It is never SAR, and the same accounts repeat the episode every `min_gap`–`max_gap` days until the simulation ends, each episode with its own alert id. EarlyMule-TG drops these alerts when it reads the ground truth, so their transfers count as normal ones.
+
+**Check (10K run `10K-harder-test`, moderate level, 2026-11-30).** 130 laundering alerts and 150 pass-through accounts with 2,545 episodes (18,973 of 260,641 transfers). Mules forward 0.63 / 0.79 / 0.93 of their illicit inflow (5th / 50th / 95th percentile; 0.90 for every mule before). Pass-through accounts forward 0.71 / 0.83 / 0.94 within 0–2 days. Median illicit amount 485 against 551 for normal transfers (148 before). Ground truth: 319 mule candidates, none from a pass-through episode, no missing milestone.
 
 ## Configurations added
 

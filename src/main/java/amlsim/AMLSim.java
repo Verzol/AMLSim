@@ -397,6 +397,11 @@ public class AMLSim extends SimState {
 				layered.setMemberLayer(account, Integer.parseInt(elements[columnIndex.get("layer")]));
 				layered.setDwell(Integer.parseInt(elements[columnIndex.get("minDwell")]),
 						Integer.parseInt(elements[columnIndex.get("maxDwell")]));
+				// EarlyMule-TG: per-member margin of the harder data; absent column or empty cell = global margin
+				Integer mi = columnIndex.get("margin");
+				if (mi != null && mi < elements.length && !elements[mi].isEmpty()) {
+					layered.setMemberMargin(account, Double.parseDouble(elements[mi]));
+				}
 			}
 			if(isMain){
 				alert.setMainAccount(account);
