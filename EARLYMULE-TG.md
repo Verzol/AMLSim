@@ -16,6 +16,7 @@ This fork of [IBM/AMLSim](https://github.com/IBM/AMLSim) generates the synthetic
 | 3 | Cycle relays sent money before receiving it | Parameter only: `schedule_id` 2 → 1 for cycle rows | 112 of 249 relays out of order | 0 of 266 |
 | 4 | No typology where a hub both receives and forwards; fan-in/fan-out hubs are one-sided | New `LayeredMuleTypology.java` and four generator typologies (M1–M4) | 0 two-sided hubs outside cycles | 163 of 163 planned mules two-sided, 0 out of order (10K smoke run, with #5) |
 | 5 | Accounts that send on several normal models run out of money mid-simulation and cannot take part in an alert | Optional initial-balance boost in the generator | 62–99% of accounts main of 2+ models drained | 0% |
+| 6 | Normal accounts pay only fixed partners, so meeting a new partner reveals a mule | Optional redirect of a share of normal transfers to a random account (harder data) | 15.3% of regular account-days meet a new partner within 7 days | 39.8% at share 0.2, 79.1% at 0.7; same transfers as before at 0 |
 
 Numbers come from the 10K configuration (12,043 accounts, 100 alerts), original vs. patched, same random seed.
 
@@ -107,6 +108,16 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 **Why not exclude these accounts from alerts instead.** That was tried first. It completes every alert, but mules then never come from accounts that send a lot, and among accounts with at least 20 normal transactions the normal outgoing count separates mules with ROC-AUC 0.67 (0.53 before). The boost applies to every account, alert member or not, and leaves those scores at 0.47–0.55.
 
 **Side effect.** The initial balance now tracks how many normal models an account sends on, so it correlates with activity: over all accounts its ROC-AUC against mule candidates rises from 0.51 to 0.64. Among accounts with at least 20 normal transactions it stays at 0.49. Activity counts alone already reach 0.92 over all accounts, so the evaluation population has to be restricted either way.
+
+## 6. Normal transfers to new partners (harder data)
+
+**Problem.** Normal models pay the same partners on a fixed schedule, so a transfer with a never-seen counterparty almost only happens to mules. The thesis's harder data needs normal accounts that also meet new partners (EarlyMule-TG `docs/data_spec.md` section 12, change 1).
+
+**Change.** `AbstractTransactionModel.makeTransaction(step, amount, orig, dest)`, the path of every normal model, replaces the receiver with an account drawn from all accounts with probability `new_partner_share`, read from an optional `"earlymule"` block of `conf.json` by `SimProperties`. `AMLSim.getRandomAccount` draws the account. Typologies are never redirected, and no random number is drawn when the share is 0.
+
+**Rejected first version.** One extra model per account that sends to a random account at a weekly rate. Dormant accounts then became active too: the 10K run grew from 0.24 to 2.1 million transfers at 1.5 a week, and nearly every account would join the regular population.
+
+**Check (10K run, 2026-11-30).** Share of regular account-days with a new partner in the previous 7 days: 15.3% without the change, 39.8% at share 0.2, 50.1% at 0.3, 79.1% at 0.7, with the number of transfers unchanged (241,900 to 242,118). With the block absent, `transactions.csv` is identical to the earlier 10K run.
 
 ## Configurations added
 

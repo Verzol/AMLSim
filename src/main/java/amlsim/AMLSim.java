@@ -1,5 +1,6 @@
 // Modified by EarlyMule-TG (2026-11-03): the alert loader passes layer and dwell columns to
 // LayeredMuleTypology. See the "EarlyMule-TG:" comment in loadAlertMemberFile.
+// Modified by EarlyMule-TG (2026-11-30): static access to a random account (getRandomAccount) for the harder data.
 package amlsim;
 
 import amlsim.model.AbstractTransactionModel;
@@ -67,6 +68,7 @@ public class AMLSim extends SimState {
 	private AMLSim(long seed) {
 		super(seed);
 		AMLSim.rand = new Random(seed);
+		AMLSim.accountsView = this.accounts;  // EarlyMule-TG: read by getRandomAccount
 		Handler handler = new ConsoleHandler();
 		logger.addHandler(handler);
 		java.util.logging.Formatter formatter = new SimpleFormatter();
@@ -74,6 +76,21 @@ public class AMLSim extends SimState {
         simulatorName = simProp.getSimName();
 	}
  
+	// EarlyMule-TG: the account list of the running simulation, for normal transfers redirected to a new partner
+	private static List<Account> accountsView;
+
+	/** EarlyMule-TG: a random account other than `exclude`, drawn from all accounts; null if there is none. */
+	public static Account getRandomAccount(Account exclude){
+		if (accountsView == null || accountsView.size() < 2) {
+			return null;
+		}
+		Account a = exclude;
+		while (a == exclude) {
+			a = accountsView.get(rand.nextInt(accountsView.size()));
+		}
+		return a;
+	}
+
 	public static Random getRandom(){
 	    return rand;
     }
