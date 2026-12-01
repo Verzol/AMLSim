@@ -988,7 +988,7 @@ class TransactionGenerator:
                     if count % 1000 == 0:
                         logger.info("Created %d alerts" % count)
 
-        # EarlyMule-TG: second cases of reused mules (not groomed again), then the grooming transfers
+        # EarlyMule-TG: second cases of reused mules first, so their mules can be groomed too, then grooming
         self.add_reused_cases()
         self.add_grooming()
 
@@ -999,9 +999,10 @@ class TransactionGenerator:
         the end of the simulation is skipped. Second cases are never reused again.
         """
         done = 0
-        for args, mule, end_date, gap in self.reuse:
+        for args, mule, end_date, gap, groom_share in self.reuse:
             start = end_date + 1 + random.randint(*gap)
-            if self.add_aml_typology(*args, forced_mule=mule, forced_start=start):
+            # Second cases are groomed like first ones, so the share of groomed mule-cases follows groom_share
+            if self.add_aml_typology(*args, groom_share=groom_share, forced_mule=mule, forced_start=start):
                 done += 1
         logger.info("Reused mules: %d second cases of %d picked", done, len(self.reuse))
 
@@ -1430,7 +1431,7 @@ class TransactionGenerator:
                         if reuse_share and forced_mule is None and random.random() < reuse_share and repeat_gap:
                             args = (is_sar, typology_name, num_accounts, min_amount, max_amount, period, bank_id,
                                     schedule, min_dwell, max_dwell, margin_range, None)
-                            self.reuse.append((args, m, end_date, repeat_gap))
+                            self.reuse.append((args, m, end_date, repeat_gap, groom_share))
 
             # 6. Legitimate typologies: never SAR, and the same accounts repeat the episode every
             #    repeat_gap days until the simulation ends; each episode is its own alert id
