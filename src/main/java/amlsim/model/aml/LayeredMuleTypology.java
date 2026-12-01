@@ -1,6 +1,7 @@
 // Added by EarlyMule-TG (2026-11-03): layered mule typology used for the mule patterns M1-M4.
 // See EARLYMULE-TG.md, section 4.
-// Modified by EarlyMule-TG (2026-11-30): optional per-member margin (harder data, EARLYMULE-TG.md section 7).
+// Modified by EarlyMule-TG (2026-11-30): optional per-member margin (harder data, EARLYMULE-TG.md section 7);
+// two-layer alerts for grooming transfers (section 8).
 package amlsim.model.aml;
 
 import amlsim.AMLSim;
@@ -83,8 +84,9 @@ public class LayeredMuleTypology extends AMLTypology {
             layers.get(layerOf.get(acct)).add(acct);
         }
         for (List<Account> layer : layers) {
-            if (layer.isEmpty() || numLayers < 3) {
-                throw new IllegalArgumentException("Alert " + alert.getAlertID() + " needs >= 3 non-empty layers");
+            // EarlyMule-TG: 2 layers (sender -> receiver, no intermediary) carry the grooming transfers
+            if (layer.isEmpty() || numLayers < 2) {
+                throw new IllegalArgumentException("Alert " + alert.getAlertID() + " needs >= 2 non-empty layers");
             }
         }
 

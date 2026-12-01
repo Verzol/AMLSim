@@ -18,6 +18,7 @@ This fork of [IBM/AMLSim](https://github.com/IBM/AMLSim) generates the synthetic
 | 5 | Accounts that send on several normal models run out of money mid-simulation and cannot take part in an alert | Optional initial-balance boost in the generator | 62–99% of accounts main of 2+ models drained | 0% |
 | 6 | Normal accounts pay only fixed partners, so meeting a new partner reveals a mule | Optional redirect of a share of normal transfers to a random account (harder data) | 15.3% of regular account-days meet a new partner within 7 days | 39.8% at share 0.2, 79.1% at 0.7; same transfers as before at 0 |
 | 7 | Mules forward exactly 90%, illicit amounts are small, and only mules pass money on within days | Optional per-member margin range and a legitimate `pass_through` typology (never SAR), repeated every few days (harder data) | forwarded share 0.90 for every mule; illicit median 148 against 551 normal | forwarded 0.63–0.93 (5th–95th percentile) at margin 5–40%; illicit median 485; 150 pass-through accounts forward 0.71–0.94 within 0–2 days |
+| 8 | Mules never knew an upstream case member before the case, and no account takes part in two cases | Optional grooming transfers before a case and a second case for some mules (harder data) | 0 grooming transfers, one case per mule | 45.8% of layered mule-cases with a known upstream partner at share 0.4; 15 mules (7.6%) in two cases at share 0.1 |
 
 Numbers come from the 10K configuration (12,043 accounts, 100 alerts), original vs. patched, same random seed.
 
@@ -130,6 +131,17 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 - New generator typology `pass_through` (Java model of the layered typologies): 3–8 senders pay one account, which forwards to 1–3 receivers. It is never SAR, and the same accounts repeat the episode every `min_gap`–`max_gap` days until the simulation ends, each episode with its own alert id. EarlyMule-TG drops these alerts when it reads the ground truth, so their transfers count as normal ones.
 
 **Check (10K run `10K-harder-test`, moderate level, 2026-11-30).** 130 laundering alerts and 150 pass-through accounts with 2,545 episodes (18,973 of 260,641 transfers). Mules forward 0.63 / 0.79 / 0.93 of their illicit inflow (5th / 50th / 95th percentile; 0.90 for every mule before). Pass-through accounts forward 0.71 / 0.83 / 0.94 within 0–2 days. Median illicit amount 485 against 551 for normal transfers (148 before). Ground truth: 319 mule candidates, none from a pass-through episode, no missing milestone.
+
+## 8. Grooming before a case and reused mules (harder data)
+
+**Problem.** An upstream case member pays a mule only during the case, so the illicit inflow always comes from a new partner; and every mule takes part in exactly one case (EarlyMule-TG `docs/data_spec.md` section 12, changes 4a and 4b).
+
+**Change.**
+- `alertPatterns.csv` takes `groom_share` and `reuse_share`. For a layered case, each intermediary is picked with probability `groom_share` for grooming and with `reuse_share` for a second case; `min_gap`, `max_gap` give the days between the end of the first case window and the start of the second.
+- `add_grooming` writes 1–3 transfers from a member of the layer above to the mule, in the 30 days before the case window. Each is a two-layer `grooming` alert, never SAR, which EarlyMule-TG drops when it reads the ground truth, so the transfers count as normal and the mule's onset does not move. `LayeredMuleTypology` now accepts two layers.
+- `add_reused_cases` builds the second case of the same typology with new other members and the mule in the first mule slot; a case that would run past the simulation is skipped, and second cases are not reused again.
+
+**Check (10K run `10K-harder-test`, 2026-11-30).** 133 grooming transfers for 66 mules; 45.8% of the 212 layered mule-cases had a transfer from an upstream member before their onset. 15 of 16 picked mules got a second case (one would have run past the end); they are 7.6% of the 197 layered mules, because second cases bring new mules of their own; 15 to 34 days lie between a first completion and the second onset. Ground truth: 378 mule rows for 363 mules.
 
 ## Configurations added
 

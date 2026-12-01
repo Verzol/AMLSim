@@ -8,7 +8,8 @@ Every `random.sample(self.bank_to_accts[...], k)` in add_aml_typology() was repl
 _has_reliable_normal_activity().
 
 Modified by EarlyMule-TG (2026-11-30): harder data (thesis data spec section 12): optional per-member margin range
-and a legitimate pass_through typology (never SAR) that repeats with the same accounts every few days.
+and a legitimate pass_through typology (never SAR) that repeats with the same accounts every few days;
+grooming transfers from an upstream member to a mule before its case, and mules reused in a second case.
 Modified by EarlyMule-TG (2026-11-03): four layered mule typologies (mule_fan_in_out,
 mule_relay_chain, mule_collect_exit, mule_collect_disperse) simulated by LayeredMuleTypology.java.
 alertPatterns.csv may carry min_dwell / max_dwell; alert_members.csv gains layer, minDwell, maxDwell.
@@ -59,7 +60,9 @@ LAYER_SIZES = {
     "pass_through": lambda n: [n - 1 - min(3, max(1, (n - 1) // 3)), 1, min(3, max(1, (n - 1) // 3))],
 }
 # EarlyMule-TG: typologies whose members are not laundering; written with is_sar false and repeated in time
-LEGIT_TYPOLOGIES = {"pass_through"}
+# grooming: normal-looking transfers from an upstream case member to a mule before its case (2 layers)
+LEGIT_TYPOLOGIES = {"pass_through", "grooming"}
+GROOM_DAYS = 30  # EarlyMule-TG: grooming transfers fall in the 30 days before the case window
 
 
 # Utility functions parsing values
@@ -292,6 +295,7 @@ class TransactionGenerator:
         # EarlyMule-TG: layered mule typologies share one Java model; LAYER_SIZES gives their shape
         for name in LAYER_SIZES:
             self.alert_types[name] = 9
+        self.alert_types["grooming"] = 9  # EarlyMule-TG: two-layer case of the same Java model
 
         self.acct_file = os.path.join(self.input_dir, self.account_file)
 
@@ -889,7 +893,9 @@ class TransactionGenerator:
         idx_min_dwell = None  # EarlyMule-TG: optional dwell range of layered mule typologies
         idx_max_dwell = None
         idx_min_margin = idx_max_margin = None  # EarlyMule-TG: optional per-member margin range
-        idx_min_gap = idx_max_gap = None  # EarlyMule-TG: days between repeats of a legitimate typology
+        idx_min_gap = idx_max_gap = None  # EarlyMule-TG: days between repeats, or between a reused mule's cases
+        idx_groom = idx_reuse = None  # EarlyMule-TG: share of mules groomed before their case / reused afterwards
+        self.grooming, self.reuse = [], []  # EarlyMule-TG: filled while the typologies are built
 
         with open(alert_file, "r") as rf:
             reader = csv.reader(rf)
@@ -930,6 +936,10 @@ class TransactionGenerator:
                     idx_min_gap = i
                 elif k == "max_gap":  # EarlyMule-TG: most days between repeats
                     idx_max_gap = i
+                elif k == "groom_share":  # EarlyMule-TG: share of mules paid by an upstream member before the case
+                    idx_groom = i
+                elif k == "reuse_share":  # EarlyMule-TG: share of mules that join a second case
+                    idx_reuse = i
                 else:
                     logger.warning("Unknown column name in %s: %s" % (alert_file, k))
 
@@ -959,6 +969,8 @@ class TransactionGenerator:
                                 if cell(idx_min_margin) != "" else None)
                 repeat_gap = ((parse_int(cell(idx_min_gap)), parse_int(cell(idx_max_gap)))
                               if cell(idx_min_gap) != "" else None)
+                groom_share = parse_float(cell(idx_groom)) if cell(idx_groom) != "" else None
+                reuse_share = parse_float(cell(idx_reuse)) if cell(idx_reuse) != "" else None
 
                 if typology_name not in self.alert_types:
                     logger.warning("Pattern type name (%s) must be one of %s"
@@ -970,13 +982,59 @@ class TransactionGenerator:
                     period = random.randrange(min_period, max_period + 1)
                     self.add_aml_typology(is_sar, typology_name, num_accts, min_amount, max_amount, period, bank_id, schedule,
                                           min_dwell, max_dwell,  # EarlyMule-TG: dwell range
-                                          margin_range, repeat_gap)  # EarlyMule-TG: harder data
+                                          margin_range, repeat_gap,  # EarlyMule-TG: harder data
+                                          groom_share=groom_share, reuse_share=reuse_share)
                     count += 1
                     if count % 1000 == 0:
                         logger.info("Created %d alerts" % count)
 
+        # EarlyMule-TG: second cases of reused mules (not groomed again), then the grooming transfers
+        self.add_reused_cases()
+        self.add_grooming()
+
+    def add_reused_cases(self):
+        """EarlyMule-TG: give each mule picked for reuse a second case of its typology, gap days after its first ends.
+
+        The second case gets new sources and exits; the mule takes the first mule slot. A case that would run past
+        the end of the simulation is skipped. Second cases are never reused again.
+        """
+        done = 0
+        for args, mule, end_date, gap in self.reuse:
+            start = end_date + 1 + random.randint(*gap)
+            if self.add_aml_typology(*args, forced_mule=mule, forced_start=start):
+                done += 1
+        logger.info("Reused mules: %d second cases of %d picked", done, len(self.reuse))
+
+    def add_grooming(self):
+        """EarlyMule-TG: 1-3 normal-looking transfers from an upstream member to a mule before its case.
+
+        Each transfer is its own two-layer `grooming` alert (never SAR) over the GROOM_DAYS days before the case,
+        because the Java model makes one transfer per member pair and alert. The ground truth drops these alerts,
+        so the transfers stay normal ones and the mule's onset does not move.
+        """
+        n = 0
+        for src, mule, case_start, (min_amount, max_amount) in self.grooming:
+            start, end = max(0, case_start - GROOM_DAYS), case_start - 1
+            if end < start:
+                continue
+            for _ in range(random.randint(1, 3)):
+                sub_g = nx.DiGraph(model_id=self.alert_types["grooming"], reason="grooming", scheduleID=1,
+                                   start=start, end=end, min_dwell=0, max_dwell=0, layers={src: 0, mule: 1})
+                for acct in (src, mule):
+                    sub_g.add_node(acct, self.g.node[acct])
+                sub_g.add_edge(src, mule, amount=RandomAmount(min_amount, max_amount).getAmount(),
+                               date=random.randrange(start, end + 1))
+                self.g.add_edge(src, mule)
+                self.add_edge_info(src, mule)
+                sub_g.graph[MAIN_ACCT_KEY], sub_g.graph[IS_SAR_KEY] = mule, False
+                self.alert_groups[self.alert_id] = sub_g
+                self.alert_id += 1
+                n += 1
+        logger.info("Grooming transfers: %d for %d mules", n, len(self.grooming))
+
     def add_aml_typology(self, is_sar, typology_name, num_accounts, min_amount, max_amount, period, bank_id="", schedule=1,
-                         min_dwell=0, max_dwell=0, margin_range=None, repeat_gap=None):
+                         min_dwell=0, max_dwell=0, margin_range=None, repeat_gap=None,
+                         groom_share=None, reuse_share=None, forced_mule=None, forced_start=None):
         """Add an AML typology transaction set
         :param is_sar: Whether the alerted transaction set is SAR (True) or false-alert (False)
         :param typology_name: Name of pattern type
@@ -1312,6 +1370,10 @@ class TransactionGenerator:
             if period + extra > self.total_steps:
                 raise ValueError("%s window of %d days exceeds the simulation" % (typology_name, period + extra))
             start_date = random.randrange(0, self.total_steps - period - extra + 1)
+            if forced_start is not None:  # EarlyMule-TG: second case of a reused mule
+                if forced_start + period + extra > self.total_steps:
+                    return False
+                start_date = forced_start
             end_date = start_date + period + extra - 1
             sub_g.graph["start"], sub_g.graph["end"] = start_date, end_date
             sub_g.graph["min_dwell"], sub_g.graph["max_dwell"] = min_dwell, max_dwell
@@ -1319,9 +1381,20 @@ class TransactionGenerator:
             # 2. Members per layer, all from active accounts; one bank unless external
             bank_ids = self.get_all_bank_ids()
             internal_bank = random.choice(bank_ids)
+            if forced_mule is not None:  # EarlyMule-TG: the reused mule keeps its bank
+                internal_bank = self.g.node[forced_mule]["bank_id"]
             layers = []
-            for size in sizes:
+            for li, size in enumerate(sizes):
                 layer_bank = random.choice(bank_ids) if is_external else internal_bank
+                if forced_mule is not None and li == 1:
+                    # EarlyMule-TG: the reused mule fills the first mule slot; it is no longer a candidate
+                    accts = [forced_mule] + self._sample_active_members(self.bank_to_accts[layer_bank], size - 1)
+                    for n in accts[1:]:
+                        self.remove_typology_candidate(n)
+                    for n in accts:
+                        add_node(n, layer_bank)
+                    layers.append(accts)
+                    continue
                 accts = self._sample_active_members(self.bank_to_accts[layer_bank], size)
                 for n in accts:
                     self.remove_typology_candidate(n)
@@ -1348,7 +1421,18 @@ class TransactionGenerator:
 
             plan_episode()
 
-            # 5. Legitimate typologies: never SAR, and the same accounts repeat the episode every
+            # 5. Laundering cases: pick mules for grooming before this case and for a second case after it
+            if typology_name not in LEGIT_TYPOLOGIES:
+                for li in range(1, len(layers) - 1):
+                    for m in layers[li]:
+                        if groom_share and random.random() < groom_share:
+                            self.grooming.append((random.choice(layers[li - 1]), m, start_date, (min_amount, max_amount)))
+                        if reuse_share and forced_mule is None and random.random() < reuse_share and repeat_gap:
+                            args = (is_sar, typology_name, num_accounts, min_amount, max_amount, period, bank_id,
+                                    schedule, min_dwell, max_dwell, margin_range, None)
+                            self.reuse.append((args, m, end_date, repeat_gap))
+
+            # 6. Legitimate typologies: never SAR, and the same accounts repeat the episode every
             #    repeat_gap days until the simulation ends; each episode is its own alert id
             if typology_name in LEGIT_TYPOLOGIES:
                 window = end_date - start_date + 1
@@ -1377,6 +1461,7 @@ class TransactionGenerator:
         sub_g.graph[IS_SAR_KEY] = is_sar  # SAR flag
         self.alert_groups[self.alert_id] = sub_g
         self.alert_id += 1
+        return True  # EarlyMule-TG: read by add_reused_cases
 
     def write_account_list(self):
         os.makedirs(self.output_dir, exist_ok=True)
