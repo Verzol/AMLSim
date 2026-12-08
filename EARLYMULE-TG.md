@@ -19,6 +19,7 @@ This fork of [IBM/AMLSim](https://github.com/IBM/AMLSim) generates the synthetic
 | 6 | Normal accounts pay only fixed partners, so meeting a new partner reveals a mule | Optional redirect of a share of normal transfers to a random account (harder data) | 15.3% of regular account-days meet a new partner within 7 days | 39.8% at share 0.2, 79.1% at 0.7; same transfers as before at 0 |
 | 7 | Mules forward exactly 90%, illicit amounts are small, and only mules pass money on within days | Optional per-member margin range and a legitimate `pass_through` typology (never SAR), repeated every few days (harder data) | forwarded share 0.90 for every mule; illicit median 148 against 551 normal | forwarded 0.63–0.93 (5th–95th percentile) at margin 5–40%; illicit median 485; 150 pass-through accounts forward 0.71–0.94 within 0–2 days |
 | 8 | Mules never knew an upstream case member before the case, and no account takes part in two cases | Optional grooming transfers before a case and a second case for some mules (harder data) | 0 grooming transfers, one case per mule | 45.8% of layered mule-cases with a known upstream partner at share 0.4; 15 mules (7.6%) in two cases at share 0.1 |
+| 9 | Laundering alerts whose main account was groomed were written as non-SAR | Per-alert SAR flag and sticky account SAR flag in `AMLSim.java`, `Alert.java` | 218 of 574 laundering alerts non-SAR (`80K-harder-moderate`, 2026-12-01) | 0 on `10K-harder-test`; `10K-earlymule-mule` output unchanged |
 
 Numbers come from the 10K configuration (12,043 accounts, 100 alerts), original vs. patched, same random seed.
 
@@ -142,6 +143,14 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 - `add_reused_cases` builds the second case of the same typology with new other members and the mule in the first mule slot; a case that would run past the simulation is skipped, and second cases are not reused again.
 
 **Check (10K run `10K-harder-test`, 2026-11-30).** 133 grooming transfers for 66 mules; 45.8% of the 212 layered mule-cases had a transfer from an upstream member before their onset. 15 of 16 picked mules got a second case (one would have run past the end); they are 7.6% of the 197 layered mules, because second cases bring new mules of their own; 15 to 34 days lie between a first completion and the second onset. Ground truth: 378 mule rows for 363 mules.
+
+## 9. SAR flag of alerts with grooming (harder data)
+
+**Problem.** The simulator set each account's SAR flag from every `alert_members.csv` row it read, so the last row won, and an alert was SAR when its main account was. A grooming alert (never SAR) lists the mule as its main account and comes after the cases in the file. So a groomed mule that was the main account of its laundering case turned that case non-SAR: in the first `80K-harder-moderate` run 218 of 574 laundering alerts (1,325 transfers) carried `is_sar = false`, and the EarlyMule-TG label audit failed. The account flag also drives cash models and edge parameters, so those mules behaved like normal accounts there.
+
+**Change.** `Alert` keeps its own SAR flag from its member rows; `Alert.isSAR` reads that flag instead of the main account's. An account stays SAR once any of its rows is SAR. When every alert is SAR, as in all runs before the harder data, both rules give the old result.
+
+**Check (2026-12-07).** `10K-harder-test`: label audit passes (846 illicit transfers, all SAR). `10K-earlymule-mule` rerun: `transactions.csv`, `alert_transactions.csv`, `sar_accounts.csv` byte-identical; `accounts.csv` differs only in the Faker name and address columns, which are not seeded.
 
 ## Configurations added
 

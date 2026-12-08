@@ -406,7 +406,10 @@ public class AMLSim extends SimState {
 			if(isMain){
 				alert.setMainAccount(account);
 			}
-			account.setSAR(isSAR);
+			// EarlyMule-TG: SAR is sticky. A later non-SAR row (grooming, pass_through) used to reset a laundering
+			// member, so alerts whose main account was groomed lost their SAR flag. Same output when all rows are SAR.
+			account.setSAR(account.isSAR() || isSAR);
+			alert.setSAR(isSAR);  // EarlyMule-TG: per-alert flag, see Alert.isSAR
 			scheduleModels.put(alertID, scheduleID);
 		}
 		for(long alertID : scheduleModels.keySet()){
