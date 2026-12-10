@@ -1,6 +1,6 @@
 // Modified by EarlyMule-TG (2026-11-03): the alert loader passes layer and dwell columns to
 // LayeredMuleTypology. See the "EarlyMule-TG:" comment in loadAlertMemberFile.
-// Modified by EarlyMule-TG (2026-11-30): static access to a random account (getRandomAccount) for the harder data.
+// Modified by EarlyMule-TG (2026-11-30, 2026-12-10): static access to a random normal-model main account (getRandomAccount) for the harder data.
 package amlsim;
 
 import amlsim.model.AbstractTransactionModel;
@@ -68,7 +68,6 @@ public class AMLSim extends SimState {
 	private AMLSim(long seed) {
 		super(seed);
 		AMLSim.rand = new Random(seed);
-		AMLSim.accountsView = this.accounts;  // EarlyMule-TG: read by getRandomAccount
 		Handler handler = new ConsoleHandler();
 		logger.addHandler(handler);
 		java.util.logging.Formatter formatter = new SimpleFormatter();
@@ -76,17 +75,21 @@ public class AMLSim extends SimState {
         simulatorName = simProp.getSimName();
 	}
  
-	// EarlyMule-TG: the account list of the running simulation, for normal transfers redirected to a new partner
-	private static List<Account> accountsView;
+	// EarlyMule-TG: main accounts of the normal models, in load order, for normal transfers redirected to a new
+	// partner. Drawing from all accounts woke dormant accounts as receive-only accounts and grew the regular
+	// population (15.4K to 26.9K on the 80K hard level), which made "sends at all" a mule shortcut (2026-12-10).
+	// Main accounts are the ones that already send (14,251 on the main dataset, all regular).
+	private static List<Account> normalMembers = new ArrayList<>();
+	private static Set<Account> normalMemberSet = new HashSet<>();
 
-	/** EarlyMule-TG: a random account other than `exclude`, drawn from all accounts; null if there is none. */
+	/** EarlyMule-TG: a random main account of a normal model other than `exclude`; null if there is none. */
 	public static Account getRandomAccount(Account exclude){
-		if (accountsView == null || accountsView.size() < 2) {
+		if (normalMembers.size() < 2) {
 			return null;
 		}
 		Account a = exclude;
 		while (a == exclude) {
-			a = accountsView.get(rand.nextInt(accountsView.size()));
+			a = normalMembers.get(rand.nextInt(normalMembers.size()));
 		}
 		return a;
 	}
@@ -326,6 +329,9 @@ public class AMLSim extends SimState {
 				}
 
 				account.addAccountGroup(accountGroup);
+				if (isMain && normalMemberSet.add(account)) {
+					normalMembers.add(account);  // EarlyMule-TG: pool of getRandomAccount
+				}
 
 				AbstractTransactionModel model;
 
