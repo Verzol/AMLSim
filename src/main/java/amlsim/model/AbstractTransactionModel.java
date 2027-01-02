@@ -1,4 +1,5 @@
 // Modified by EarlyMule-TG (2026-11-30): normal transfers can be redirected to a new partner (makeTransaction).
+// Modified by EarlyMule-TG (2027-01-02): optional irregular payment schedule (paymentsDue).
 package amlsim.model;
 
 import amlsim.Account;
@@ -92,6 +93,48 @@ public abstract class AbstractTransactionModel {
     public void setParameters(long start, long end){
         this.startStep = start;
         this.endStep = end;
+    }
+
+    // EarlyMule-TG: irregular payment schedule. Time of the next payment in days, negative before the first one is drawn.
+    private double nextPayment = -1.0;
+
+    /**
+     * EarlyMule-TG: number of payments a recurring normal model makes on this day.
+     * With a schedule shape k > 0 the gaps between payments follow a Weibull distribution with the same mean as the
+     * fixed interval (k = 1: Poisson process, k < 1: bursts and long pauses), so the volume stays as configured.
+     * With k = 0 it returns 1 without a random draw and the model checks the fixed interval itself (isOnSchedule).
+     */
+    public int paymentsDue(long step){
+        double shape = AMLSim.getSimProp().getScheduleShape();
+        if (shape <= 0) {
+            return 1;
+        }
+        if (nextPayment < 0) {
+            nextPayment = Math.max(startStep, 0) + AMLSim.getRandom().nextDouble();
+        }
+        int due = 0;
+        while (nextPayment < step + 1) {
+            due++;
+            double u = 1.0 - AMLSim.getRandom().nextDouble();  // in (0, 1], so the logarithm is finite
+            nextPayment += interval / gamma(1.0 + 1.0 / shape) * Math.pow(-Math.log(u), 1.0 / shape);
+        }
+        return due;
+    }
+
+    /** EarlyMule-TG: fixed-interval check of the recurring models; always true when paymentsDue sets the schedule. */
+    protected boolean isOnSchedule(long step){
+        return AMLSim.getSimProp().getScheduleShape() > 0 || (step - startStep) % interval == 0;
+    }
+
+    /** EarlyMule-TG: gamma function for x >= 1 (Lanczos approximation, g = 7), the mean of a Weibull variable. */
+    static double gamma(double x){
+        double[] c = {0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+                -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7};
+        double z = x - 1.0, sum = c[0], t = z + 7.5;
+        for (int i = 1; i < c.length; i++) {
+            sum += c[i] / (z + i);
+        }
+        return Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * sum;
     }
 
     /**

@@ -1,3 +1,4 @@
+// Modified by EarlyMule-TG (2027-01-02): optional irregular payment schedule.
 package amlsim.model.normal;
 
 import amlsim.Account;
@@ -39,7 +40,7 @@ public class FanInTransactionModel extends AbstractTransactionModel {
     }
 
     private boolean isValidStep(long step){
-        return (step - startStep) % interval == 0;
+        return isOnSchedule(step);  // EarlyMule-TG: fixed interval or irregular schedule
     }
 
     @Override

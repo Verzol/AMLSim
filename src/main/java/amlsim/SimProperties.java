@@ -20,6 +20,7 @@ public class SimProperties {
     private JSONObject cashOutProp;
     private String workDir;
     private double marginRatio;  // Ratio of margin for AML typology transactions
+    private double scheduleShape = 0.0;  // EarlyMule-TG: Weibull shape of the gaps between normal payments (0 = fixed interval)
     private double newPartnerShare = 0.0;  // EarlyMule-TG: share of normal transfers sent to a random account (0 = off)
     private int seed;  // Seed of randomness
     private String simName;  // Simulation name
@@ -52,8 +53,10 @@ public class SimProperties {
         JSONObject emProp = jsonObject.optJSONObject("earlymule");
         if (emProp != null) {
             newPartnerShare = emProp.optDouble("new_partner_share", 0.0);
+            scheduleShape = emProp.optDouble("schedule_shape", 0.0);
         }
         System.out.println("Share of normal transfers redirected to a new partner: " + newPartnerShare);
+        System.out.println("Weibull shape of the gaps between normal payments (0 = fixed): " + scheduleShape);
 
         String envSeed = System.getenv("RANDOM_SEED");
         seed = envSeed != null ? Integer.parseInt(envSeed) : generalProp.getInt("random_seed");
@@ -115,6 +118,11 @@ public class SimProperties {
     /** EarlyMule-TG: share of normal transfers whose receiver is replaced by a random account (0 = off). */
     public double getNewPartnerShare(){
         return newPartnerShare;
+    }
+
+    /** EarlyMule-TG: Weibull shape of the gaps between recurring normal payments; 0 keeps the fixed interval. */
+    public double getScheduleShape(){
+        return scheduleShape;
     }
 
     int getNumBranches(){

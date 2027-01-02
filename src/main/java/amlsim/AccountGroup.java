@@ -1,3 +1,4 @@
+// Modified by EarlyMule-TG (2027-01-02): an irregular schedule can bring several payments a day (registerTransactions).
 package amlsim;
 
 import amlsim.model.AbstractTransactionModel;
@@ -31,7 +32,11 @@ public class AccountGroup {
      */
     void registerTransactions(long step, Account acct) {
         // maybe add is valid step.
-        model.sendTransactions(step, acct);
+        // EarlyMule-TG: an irregular schedule can bring several payments, or none, on one day
+        int due = model.paymentsDue(step);
+        for (int i = 0; i < due; i++) {
+            model.sendTransactions(step, acct);
+        }
     }
 
     /**

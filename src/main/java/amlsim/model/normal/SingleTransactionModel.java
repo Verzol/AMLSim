@@ -1,3 +1,4 @@
+// Modified by EarlyMule-TG (2027-01-02): optional irregular payment schedule.
 package amlsim.model.normal;
 
 import amlsim.AMLSim;
@@ -44,6 +45,12 @@ public class SingleTransactionModel extends AbstractTransactionModel {
         this.txStep = this.startStep + this.random.nextInt((int)(endStep - startStep + 1));
     }
     
+    /** EarlyMule-TG: a single payment has its own random day, so the irregular schedule does not apply. */
+    @Override
+    public int paymentsDue(long step){
+        return 1;
+    }
+
     public void sendTransactions(long step, Account account){
         List<Account> beneList = account.getBeneList();
         int numBene = beneList.size();

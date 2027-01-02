@@ -1,3 +1,4 @@
+// Modified by EarlyMule-TG (2027-01-02): optional irregular payment schedule.
 package amlsim.model.normal;
 
 import amlsim.*;
@@ -35,7 +36,7 @@ public class MutualTransactionModel extends AbstractTransactionModel {
 
     @Override
     public void sendTransactions(long step, Account account) {
-        if((step - this.startStep) % interval != 0)return;
+        if(!isOnSchedule(step))return;  // EarlyMule-TG: fixed interval or irregular schedule
 
         Account counterpart = account.getPrevOrig();
         if(counterpart == null){

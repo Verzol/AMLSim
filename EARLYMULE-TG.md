@@ -20,6 +20,7 @@ This fork of [IBM/AMLSim](https://github.com/IBM/AMLSim) generates the synthetic
 | 7 | Mules forward exactly 90%, illicit amounts are small, and only mules pass money on within days | Optional per-member margin range and a legitimate `pass_through` typology (never SAR), repeated every few days (harder data) | forwarded share 0.90 for every mule; illicit median 148 against 551 normal | forwarded 0.63–0.93 (5th–95th percentile) at margin 5–40%; illicit median 485; 150 pass-through accounts forward 0.71–0.94 within 0–2 days |
 | 8 | Mules never knew an upstream case member before the case, and no account takes part in two cases | Optional grooming transfers before a case and a second case for some mules (harder data) | 0 grooming transfers, one case per mule | 45.8% of layered mule-cases with a known upstream partner at share 0.4; 15 mules (7.6%) in two cases at share 0.1 |
 | 9 | Laundering alerts whose main account was groomed were written as non-SAR | Per-alert SAR flag and sticky account SAR flag in `AMLSim.java`, `Alert.java` | 218 of 574 laundering alerts non-SAR (`80K-harder-moderate`, 2026-12-01) | 0 on `10K-harder-test`; `10K-earlymule-mule` output unchanged |
+| 10 | Recurring normal models pay exactly every 7 days, so any extra payment shows in the sender's own counts | Optional Weibull gaps between normal payments with the same mean (irregular data) | 94.8% of weeks have the account's usual number of payments; the payment to a mule is off schedule with ROC-AUC 0.93 | 38.7% at shape 0.75; ROC-AUC 0.51; transfers +0.9%; same transfers as before at 0 |
 
 Numbers come from the 10K configuration (12,043 accounts, 100 alerts), original vs. patched, same random seed.
 
@@ -154,6 +155,26 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 
 **Check (2026-12-07).** `10K-harder-test`: label audit passes (846 illicit transfers, all SAR). `10K-earlymule-mule` rerun: `transactions.csv`, `alert_transactions.csv`, `sar_accounts.csv` byte-identical; `accounts.csv` differs only in the Faker name and address columns, which are not seeded.
 
+## 10. Irregular payment schedule (irregular data)
+
+**Problem.** Fan-in, fan-out, forward, mutual and periodical models pay when `(step - startStep) % interval == 0`, every 7 days. An account then sends the same number of payments nearly every week, and a redirected transfer (section 6) replaces a scheduled one, so the count does not change. A laundering, grooming or pass-through transfer is added on top. The sender's weekly count therefore reveals that transfer, including the one to the mule itself, whatever the sender does otherwise. Found on 2027-01-02, after the third confirmation round of the thesis, in a review of the model that reads the senders (EarlyMule-TG `reports/schedule_regularity.md`).
+
+**Change.** `schedule_shape` in the `"earlymule"` block of `conf.json`. With a shape k > 0, `AbstractTransactionModel.paymentsDue` draws the gaps between the payments of a recurring model from a Weibull distribution whose mean is the configured interval, and `AccountGroup.registerTransactions` makes as many payments as fall on the day (none, one or several). Partners, amounts and the redirect of section 6 are unchanged, `single` models keep their own random day, and typologies keep their schedules. k = 1 is a Poisson process, k < 1 gives bursts and long pauses. No random number is drawn when the shape is 0 or absent.
+
+**Value.** k = 0.75, the shape Mattsson et al. (2026, arXiv 2602.20713) use for the payments of about 24,000 users of the Sarafu community currency in Kenya. Those are not bank accounts, so the value is a plausible choice and not a calibration to a bank.
+
+**Check (10K run, 2027-01-02, moderate level).**
+
+| | Fixed interval | k = 1 | k = 0.75 |
+|---|---:|---:|---:|
+| Transfers | 262,768 | 264,157 | 265,069 |
+| Weeks with the account's usual number of payments | 94.8% | 37.7% | 38.7% |
+| Variation of the gaps between payments (sd / mean, median account) | 0.13 | 0.98 | 1.23 |
+| Payment to a mule against normal payments, sender's 7-day count minus 7/30 of its 30-day count (ROC-AUC) | 0.925 | 0.479 | 0.512 |
+| Regular account-days with a new partner in 7 days | 49.7% | 45.9% | 44.6% |
+
+With the block's shape absent, `transactions.csv`, `alert_transactions.csv` and `sar_accounts.csv` are byte-identical to the code before the change.
+
 ## Configurations added
 
 | File | Accounts | Alerts | Notes |
@@ -164,6 +185,7 @@ Consecutive layers are linked all-to-all when either has one account, otherwise 
 | `conf_80K-earlymule-a200.json` | 96,344 | 200 | Same, 200 alerts; the thesis dataset until 2026-11-03 |
 | `conf_10K-earlymule-mule.json` | 12,043 | 120 | 10K-earlymule accounts; smoke test of the layered mule typologies, balance boost on (`k = 2`) |
 | `conf_80K-earlymule-mule.json` | 96,344 | 500 | 80K-earlymule-a200 accounts and normal models; 150 M1, 50 M2, 150 M3, 50 M4 alerts (about 150 mules each), 40 cycle, 30 fan_in, 30 fan_out; balance boost on (`k = 2`); the thesis dataset from 2026-11-03 |
+| `conf_80K-irregular-{moderate,hard}.json` | 96,344 | as the harder levels | `80K-harder-{moderate,hard}` with `schedule_shape` 0.75, same seed; `conf_10K-irregular-k075.json` is the small test |
 
 Alert mix in the 10K-earlymule and 80K-earlymule-a100/a200 sets: 30% fan_in, 30% fan_out, 40% cycle.
 
